@@ -1,0 +1,13 @@
+"use client";
+
+import { ErrorView } from "@/components/dashboard/error-view";
+
+export default function Error({
+  error,
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  return <ErrorView title="Could not load jobs" error={error} reset={reset} />;
+}

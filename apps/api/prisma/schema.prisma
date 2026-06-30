@@ -1,0 +1,167 @@
+// ATS — Prisma schema
+// Multi-tenant SaaS: Shared Database / Shared Schema, isolated via a `tenantId`
+// column on every tenant-owned table + PostgreSQL Row-Level Security (see prisma/rls.sql).
+//
+// The `embedding` columns use pgvector's `vector(384)` type. Prisma cannot read/write
+// `Unsupported(...)` columns through the typed client, so embeddings are written and
+// queried with raw SQL in the matching/queue modules (see MatchingService).
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+enum UserRole {
+  OWNER
+  RECRUITER
+  HIRING_MANAGER
+}
+
+enum JobStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  TEMPORARY
+}
+
+enum CandidateSource {
+  DIRECT
+  CAREERS_PAGE
+  REFERRAL
+  SOURCED
+  IMPORT
+}
+
+model Tenant {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  users      User[]
+  jobs       Job[]
+  candidates Candidate[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  email        String
+  name         String
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(RECRUITER)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  // Email is unique per tenant (multi-tenancy), and globally unique here to keep
+  // login simple (a user logs in with just an email — no tenant selector).
+  @@unique([email])
+  @@index([tenantId])
+  @@map("users")
+}
+
+model Job {
+  id             String         @id @default(uuid()) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  title          String
+  description    String         @default("")
+  department     String?
+  location       String?
+  employmentType EmploymentType @default(FULL_TIME) @map("employment_type")
+  status         JobStatus      @default(DRAFT)
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  // pgvector embedding of the job description (managed via raw SQL).
+  // embedding   Unsupported("vector(384)")?
+
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  stages       PipelineStage[]
+  applications Application[]
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("jobs")
+}
+
+model PipelineStage {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  jobId     String   @map("job_id") @db.Uuid
+  name      String
+  order     Int
+  createdAt DateTime @default(now()) @map("created_at")
+
+  job          Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  applications Application[]
+
+  @@unique([jobId, order])
+  @@index([tenantId])
+  @@index([jobId])
+  @@map("pipeline_stages")
+}
+
+model Candidate {
+  id        String          @id @default(uuid()) @db.Uuid
+  tenantId  String          @map("tenant_id") @db.Uuid
+  firstName String          @map("first_name")
+  lastName  String          @map("last_name")
+  email     String
+  phone     String?
+  headline  String?
+  skills    String[]        @default([])
+  resumeText String?        @map("resume_text")
+  source    CandidateSource @default(DIRECT)
+  parsedAt  DateTime?       @map("parsed_at")
+  createdAt DateTime        @default(now()) @map("created_at")
+  updatedAt DateTime        @updatedAt @map("updated_at")
+
+  // pgvector embedding of the candidate resume (managed via raw SQL).
+  // embedding Unsupported("vector(384)")?
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  applications Application[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@map("candidates")
+}
+
+model Application {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  jobId       String   @map("job_id") @db.Uuid
+  candidateId String   @map("candidate_id") @db.Uuid
+  stageId     String   @map("stage_id") @db.Uuid
+  fitScore    Float?   @map("fit_score")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  job       Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  candidate Candidate     @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  stage     PipelineStage @relation(fields: [stageId], references: [id], onDelete: Restrict)
+
+  @@unique([jobId, candidateId])
+  @@index([tenantId])
+  @@index([jobId])
+  @@index([candidateId])
+  @@map("applications")
+}

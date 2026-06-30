@@ -1,0 +1,38 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: ats_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ats
+      POSTGRES_PASSWORD: ats_password
+      POSTGRES_DB: ats
+    ports:
+      # Host 5434 -> container 5432 (host 5432/5433 are already in use here)
+      - "5434:5432"
+    volumes:
+      - ats_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ats -d ats"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: ats_redis
+    restart: unless-stopped
+    ports:
+      # Host 6381 -> container 6379 (host 6379/6380 are already in use here)
+      - "6381:6379"
+    volumes:
+      - ats_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  ats_db_data:
+  ats_redis_data:
